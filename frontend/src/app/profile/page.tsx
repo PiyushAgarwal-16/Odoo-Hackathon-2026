@@ -81,16 +81,22 @@ export default function ProfilePage() {
     const [salarySlip, setSalarySlip] = useState<SalarySlipData | null>(null);
 
     useEffect(() => {
-        if (activeTab === 'salary' && employee?.id) {
+        if (activeTab === 'salary' && employee?.id && employee?.salaryInfo) {
             fetchSalarySlip();
         }
     }, [activeTab, employee]);
 
     const fetchSalarySlip = async () => {
+        if (!employee?.id) return;
         try {
             const response = await api.get(`/salary/${employee.id}/slip`);
             setSalarySlip(response.data);
         } catch (error) {
+            const err = error as { response?: { status?: number } };
+            if (err.response?.status === 404) {
+                setSalarySlip(null);
+                return;
+            }
             console.error('Failed to fetch salary slip:', error);
         }
     };
@@ -286,6 +292,19 @@ export default function ProfilePage() {
                                         )}
                                     </div>
                                 </div>
+                            </CardContent>
+                        </Card>
+                    )}
+
+                    {activeTab === 'salary' && !employee?.salaryInfo && (
+                        <Card>
+                            <CardHeader>
+                                <CardTitle>Salary Information</CardTitle>
+                            </CardHeader>
+                            <CardContent>
+                                <p className="text-sm text-gray-500">
+                                    Salary information has not been configured for this account yet.
+                                </p>
                             </CardContent>
                         </Card>
                     )}

@@ -2,22 +2,48 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
+import { UserPlus } from 'lucide-react';
 import { ProtectedRoute } from '@/components/layout/ProtectedRoute';
 import { Navbar } from '@/components/layout/Navbar';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { AddEmployeeModal } from '@/components/employees/AddEmployeeModal';
 import { useAuthStore } from '@/store/authStore';
 import api from '@/lib/api';
 
+interface EmployeeListItem {
+    id: string;
+    employeeCode?: string;
+    firstName: string;
+    lastName: string;
+    department?: string;
+    jobPosition?: string;
+    user?: {
+        email?: string;
+        role?: string;
+        loginId?: string;
+    };
+}
+
+interface AttendanceSummary {
+    employeeId: string;
+    status: string;
+}
+
 export default function EmployeesPage() {
     const { user } = useAuthStore();
-    const [employees, setEmployees] = useState<any[]>([]);
-    const [attendances, setAttendances] = useState<any[]>([]);
+    const [employees, setEmployees] = useState<EmployeeListItem[]>([]);
+    const [attendances, setAttendances] = useState<AttendanceSummary[]>([]);
+    const [searchTerm, setSearchTerm] = useState('');
+    const [isAddOpen, setIsAddOpen] = useState(false);
     const [loading, setLoading] = useState(true);
 
     useEffect(() => {
+        if (!user) return;
         // Redirect if not admin
-        if (user?.role !== 'ADMIN' && user?.role !== 'HR') {
+        if (user.role !== 'ADMIN' && user.role !== 'HR') {
             window.location.href = '/dashboard';
             return;
         }
@@ -27,12 +53,17 @@ export default function EmployeesPage() {
 
     const fetchEmployees = async () => {
         try {
+            const startOfToday = new Date();
+            startOfToday.setHours(0, 0, 0, 0);
+            const endOfToday = new Date();
+            endOfToday.setHours(23, 59, 59, 999);
+
             const [empResp, attResp] = await Promise.all([
                 api.get('/employees'),
                 api.get('/attendance', {
                     params: {
-                        startDate: new Date().toISOString(),
-                        endDate: new Date().toISOString(),
+                        startDate: startOfToday.toISOString(),
+                        endDate: endOfToday.toISOString(),
                     },
                 }),
             ]);
@@ -50,9 +81,24 @@ export default function EmployeesPage() {
         const attendance = attendances.find((a) => a.employeeId === employeeId);
         if (!attendance) return { icon: '🟡', text: 'Absent', variant: 'warning' as const };
         if (attendance.status === 'PRESENT') return { icon: '🟢', text: 'Present', variant: 'success' as const };
+        if (attendance.status === 'HALF_DAY') return { icon: '🟠', text: 'Half Day', variant: 'warning' as const };
         if (attendance.status === 'LEAVE') return { icon: '✈️', text: 'On Leave', variant: 'secondary' as const };
         return { icon: '🟡', text: 'Absent', variant: 'warning' as const };
     };
+
+    const filteredEmployees = employees.filter((emp) => {
+        const query = searchTerm.toLowerCase();
+        const fullName = `${emp.firstName} ${emp.lastName}`.toLowerCase();
+        const email = (emp.user?.email || '').toLowerCase();
+        const dept = (emp.department || '').toLowerCase();
+        const code = (emp.employeeCode || emp.user?.loginId || '').toLowerCase();
+        return (
+            fullName.includes(query) ||
+            email.includes(query) ||
+            dept.includes(query) ||
+            code.includes(query)
+        );
+    });
 
     return (
         <ProtectedRoute>
@@ -60,13 +106,28 @@ export default function EmployeesPage() {
                 <Navbar />
 
                 <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-                    <h1 className="text-3xl font-bold text-gray-900 mb-8">Employees</h1>
+                    <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-6">
+                        <h1 className="text-3xl font-bold text-gray-900">Employees</h1>
+                        <Button size="sm" onClick={() => setIsAddOpen(true)}>
+                            <UserPlus className="h-4 w-4 mr-2" />
+                            Add Employee
+                        </Button>
+                    </div>
+
+                    <div className="mb-6">
+                        <Input
+                            placeholder="Search by name, email, department, or code..."
+                            value={searchTerm}
+                            onChange={(e) => setSearchTerm(e.target.value)}
+                            className="max-w-md"
+                        />
+                    </div>
 
                     {loading ? (
                         <div className="text-center py-12">
                             <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary mx-auto"></div>
                         </div>
-                    ) : employees.length === 0 ? (
+                    ) : filteredEmployees.length === 0 ? (
                         <Card>
                             <CardContent className="text-center py-12">
                                 <p className="text-gray-500">No employees found</p>
@@ -74,7 +135,7 @@ export default function EmployeesPage() {
                         </Card>
                     ) : (
                         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                            {employees.map((employee) => {
+                            {filteredEmployees.map((employee) => {
                                 const status = getEmployeeStatus(employee.id);
                                 return (
                                     <Link key={employee.id} href={`/employees/${employee.id}`}>
@@ -100,15 +161,19 @@ export default function EmployeesPage() {
                                             <CardContent>
                                                 <div className="space-y-2 text-sm">
                                                     <p className="text-gray-600">
+                                                        <span className="font-medium">Code:</span>{' '}
+                                                        {employee.employeeCode || employee.user?.loginId || 'N/A'}
+                                                    </p>
+                                                    <p className="text-gray-600">
                                                         <span className="font-medium">Department:</span> {employee.department || 'N/A'}
                                                     </p>
                                                     <p className="text-gray-600">
                                                         <span className="font-medium">Email:</span> {employee.user?.email}
                                                     </p>
-                                                    <p className="text-gray-600">
-                                                        <span className="font-medium">Role:</span>{' '}
+                                                    <div className="text-gray-600 flex items-center gap-2">
+                                                        <span className="font-medium">Role:</span>
                                                         <Badge variant="outline">{employee.user?.role}</Badge>
-                                                    </p>
+                                                    </div>
                                                 </div>
                                             </CardContent>
                                         </Card>
@@ -118,6 +183,13 @@ export default function EmployeesPage() {
                         </div>
                     )}
                 </div>
+
+                <AddEmployeeModal
+                    isOpen={isAddOpen}
+                    onClose={() => setIsAddOpen(false)}
+                    managers={employees}
+                    onSuccess={fetchEmployees}
+                />
             </div>
         </ProtectedRoute>
     );

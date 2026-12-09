@@ -1,12 +1,14 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { UserPlus } from 'lucide-react';
 import { useAuthStore } from '@/store/authStore';
 import { ProtectedRoute } from '@/components/layout/ProtectedRoute';
 import { Navbar } from '@/components/layout/Navbar';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { AddEmployeeModal } from '@/components/employees/AddEmployeeModal';
 import api from '@/lib/api';
 import Link from 'next/link';
 
@@ -24,6 +26,7 @@ export default function DashboardPage() {
     const [employees, setEmployees] = useState<Employee[]>([]);
     const [attendances, setAttendances] = useState<any[]>([]);
     const [loading, setLoading] = useState(true);
+    const [isAddOpen, setIsAddOpen] = useState(false);
 
     const isAdmin = user?.role === 'ADMIN' || user?.role === 'HR';
 
@@ -41,10 +44,12 @@ export default function DashboardPage() {
                 // Fetch today's attendance
                 const today = new Date();
                 today.setHours(0, 0, 0, 0);
+                const endOfToday = new Date();
+                endOfToday.setHours(23, 59, 59, 999);
                 const attResponse = await api.get('/attendance', {
                     params: {
                         startDate: today.toISOString(),
-                        endDate: new Date().toISOString(),
+                        endDate: endOfToday.toISOString(),
                     },
                 });
                 setAttendances(attResponse.data.attendances || []);
@@ -60,6 +65,7 @@ export default function DashboardPage() {
         const attendance = attendances.find((a) => a.employeeId === employeeId);
         if (!attendance) return { icon: '🟡', text: 'Absent', variant: 'warning' as const };
         if (attendance.status === 'PRESENT') return { icon: '🟢', text: 'Present', variant: 'success' as const };
+        if (attendance.status === 'HALF_DAY') return { icon: '🟠', text: 'Half Day', variant: 'warning' as const };
         if (attendance.status === 'LEAVE') return { icon: '✈️', text: 'On Leave', variant: 'secondary' as const };
         return { icon: '🟡', text: 'Absent', variant: 'warning' as const };
     };
@@ -84,9 +90,15 @@ export default function DashboardPage() {
                         <div>
                             <div className="flex justify-between items-center mb-6">
                                 <h2 className="text-2xl font-semibold text-gray-900">Employees</h2>
-                                <Link href="/employees">
-                                    <Button variant="outline">View All</Button>
-                                </Link>
+                                <div className="flex items-center gap-3">
+                                    <Button size="sm" onClick={() => setIsAddOpen(true)}>
+                                        <UserPlus className="h-4 w-4 mr-2" />
+                                        Add Employee
+                                    </Button>
+                                    <Link href="/employees">
+                                        <Button variant="outline" size="sm">View All</Button>
+                                    </Link>
+                                </div>
                             </div>
 
                             {loading ? (
@@ -170,6 +182,15 @@ export default function DashboardPage() {
                     )}
                 </div>
             </div>
+
+            {isAdmin && (
+                <AddEmployeeModal
+                    isOpen={isAddOpen}
+                    onClose={() => setIsAddOpen(false)}
+                    managers={employees}
+                    onSuccess={fetchDashboardData}
+                />
+            )}
         </ProtectedRoute>
     );
 }
