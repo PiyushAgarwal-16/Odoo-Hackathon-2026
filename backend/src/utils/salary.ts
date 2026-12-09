@@ -34,26 +34,16 @@ export const calculateSalaryComponents = (monthlyWage: number, payableDays?: num
     // Calculate yearly wage
     const yearlyWage = round(monthlyWage * 12);
 
-    // If payable days are provided, calculate pro-rated monthly wage
-    // Note: Standard Allowance and Professional Tax are usually fixed, but other components pro-rate
-    let applicableWage = monthlyWage;
-    if (payableDays !== undefined && totalDaysInMonth !== undefined && totalDaysInMonth > 0) {
-        applicableWage = (monthlyWage / totalDaysInMonth) * payableDays;
-    }
+    const isProrated = payableDays !== undefined && totalDaysInMonth !== undefined && totalDaysInMonth > 0;
+    const applicableWage = isProrated
+        ? (monthlyWage / totalDaysInMonth!) * payableDays!
+        : monthlyWage;
 
-    // Basic Salary: 50% of monthly wage
+    // Basic Salary: 50% of wage
     const basicSalary = round(applicableWage * 0.5);
 
-    // HRA: 50% of basic salary
+    // HRA: 50% of basic salary (25% of wage)
     const hra = round(basicSalary * 0.5);
-
-    // Standard Allowance: Fixed amount (Assuming full for simplicity, or pro-rated?)
-    // Image says "Any unpaid leave... should automatically reduce the number of payable days during payslip computation".
-    // Usually Standard Allowance is taxable benefit, often pro-rated. Let's pro-rate it to be safe/fair.
-    const fullStandardAllowance = 4167.00;
-    const standardAllowance = (payableDays !== undefined && totalDaysInMonth !== undefined)
-        ? round((fullStandardAllowance / totalDaysInMonth) * payableDays)
-        : fullStandardAllowance;
 
     // Performance Bonus: 8.33% of wage
     const performanceBonus = round(applicableWage * 0.0833);
@@ -61,19 +51,24 @@ export const calculateSalaryComponents = (monthlyWage: number, payableDays?: num
     // LTA: 8.33% of wage
     const lta = round(applicableWage * 0.0833);
 
-    // PF Employee: 12% of basic salary
-    const pfEmployee = round(basicSalary * 0.12);
+    // Standard Allowance: ₹4,167/month (pro-rated if applicable, capped to remaining wage so lower salaries stay valid)
+    const fullStandardAllowance = 4167.00;
+    const targetStandardAllowance = isProrated
+        ? round((fullStandardAllowance / totalDaysInMonth!) * payableDays!)
+        : fullStandardAllowance;
+    const remainingAfterPct = Math.max(0, round(applicableWage - (basicSalary + hra + performanceBonus + lta)));
+    const standardAllowance = Math.min(targetStandardAllowance, remainingAfterPct);
 
-    // PF Employer: 12% of basic salary
+    // PF Employee & Employer: 12% of basic salary each
+    const pfEmployee = round(basicSalary * 0.12);
     const pfEmployer = round(basicSalary * 0.12);
 
-    // Professional Tax: Fixed amount (usually fixed 200)
-    const professionalTax = 200.00;
+    // Professional Tax: Fixed ₹200 (₹0 when no payable days in month)
+    const professionalTax = isProrated && payableDays! <= 0 ? 0 : 200.00;
 
-    // Fixed Allowance: Remaining amount
+    // Fixed Allowance: Remaining amount from applicable wage
     const totalAllocated = basicSalary + hra + standardAllowance + performanceBonus + lta;
-    // For fixed allowance, we take the difference from the APPLICABLE wage
-    const fixedAllowance = round(applicableWage - totalAllocated);
+    const fixedAllowance = Math.max(0, round(applicableWage - totalAllocated));
 
     return {
         monthlyWage,

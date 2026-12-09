@@ -1,6 +1,7 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import api from '@/lib/api';
 import { useAuthStore } from '@/store/authStore';
@@ -14,8 +15,19 @@ export default function ChangePasswordPage() {
     const [confirmPassword, setConfirmPassword] = useState('');
     const [error, setError] = useState('');
     const [loading, setLoading] = useState(false);
+    const [mounted, setMounted] = useState(false);
     const router = useRouter();
-    const { setAuth, user } = useAuthStore();
+    const { setAuth, user, isAuthenticated, isFirstLogin } = useAuthStore();
+
+    useEffect(() => {
+        setMounted(true);
+    }, []);
+
+    useEffect(() => {
+        if (mounted && !isAuthenticated) {
+            router.push('/signin');
+        }
+    }, [mounted, isAuthenticated, router]);
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -45,25 +57,40 @@ export default function ChangePasswordPage() {
             }
 
             router.push('/dashboard');
-        } catch (err: any) {
-            setError(err.response?.data?.error || 'Failed to change password');
+        } catch (err: unknown) {
+            const axiosErr = err as { response?: { data?: { error?: string } } };
+            setError(axiosErr.response?.data?.error || 'Failed to change password');
         } finally {
             setLoading(false);
         }
     };
 
+    if (!mounted || !isAuthenticated) {
+        return (
+            <div className="flex items-center justify-center min-h-screen">
+                <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary"></div>
+            </div>
+        );
+    }
+
     return (
-        <div className="flex min-h-screen items-center justify-center bg-gradient-to-br from-blue-50 to-indigo-100 px-4">
+        <div className="flex min-h-screen items-center justify-center bg-background px-4">
             <div className="w-full max-w-md">
                 <div className="mb-8 text-center">
-                    <h1 className="text-4xl font-bold text-gray-900">Dayflow</h1>
-                    <p className="mt-2 text-sm text-gray-600">Change Your Password</p>
+                    <h1 className="text-4xl font-bold bg-gradient-to-r from-primary to-primary/80 bg-clip-text text-transparent">
+                        Dayflow
+                    </h1>
+                    <p className="mt-2 text-sm text-muted-foreground">Change Your Password</p>
                 </div>
 
-                <div className="bg-white shadow-xl rounded-2xl p-8">
-                    <h2 className="text-2xl font-semibold text-gray-900 mb-2">First Time Login</h2>
+                <div className="bg-white shadow-soft-lg border border-border rounded-2xl p-8">
+                    <h2 className="text-2xl font-semibold text-gray-900 mb-2">
+                        {isFirstLogin ? 'First Time Login' : 'Update Password'}
+                    </h2>
                     <p className="text-sm text-gray-600 mb-6">
-                        Please change your password to continue
+                        {isFirstLogin
+                            ? 'Please change your temporary password to continue'
+                            : 'Enter your current password and choose a new password'}
                     </p>
 
                     {error && (
@@ -96,7 +123,7 @@ export default function ChangePasswordPage() {
                                 className="mt-1"
                             />
                             <p className="mt-1 text-xs text-gray-500">
-                                Must be at least 8 characters with uppercase, lowercase, number, and special character
+                                Must be at least 8 characters with uppercase, lowercase, number, and special character (!@#$%^&*)
                             </p>
                         </div>
 
@@ -115,6 +142,17 @@ export default function ChangePasswordPage() {
                         <Button type="submit" disabled={loading} className="w-full">
                             {loading ? 'Changing Password...' : 'Change Password'}
                         </Button>
+
+                        {!isFirstLogin && (
+                            <div className="text-center pt-1">
+                                <Link
+                                    href="/dashboard"
+                                    className="text-sm text-gray-600 hover:text-gray-900 underline"
+                                >
+                                    Back to Dashboard
+                                </Link>
+                            </div>
+                        )}
                     </form>
                 </div>
             </div>

@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { body, param } from 'express-validator';
+import { body, param, query } from 'express-validator';
 import * as salaryController from '../controllers/salary.controller';
 import { authenticate } from '../middleware/auth';
 import { checkAdmin, checkAdminOrSelf } from '../middleware/role';
@@ -47,7 +47,11 @@ router.get(
     '/:employeeId/slip',
     authenticate,
     checkAdminOrSelf,
-    param('employeeId').notEmpty().withMessage('Employee ID is required'),
+    [
+        param('employeeId').notEmpty().withMessage('Employee ID is required'),
+        query('month').optional().isInt({ min: 1, max: 12 }).withMessage('Month must be between 1 and 12'),
+        query('year').optional().isInt({ min: 2000, max: 2100 }).withMessage('Valid year is required'),
+    ],
     validate,
     salaryController.getSalarySlip
 );

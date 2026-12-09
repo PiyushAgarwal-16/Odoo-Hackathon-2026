@@ -16,6 +16,9 @@ export const signup = async (req: AuthRequest, res: Response): Promise<void> => 
             phone,
             department,
             jobPosition,
+            company,
+            location,
+            managerId,
         } = req.body;
 
         // Check if email already exists
@@ -28,16 +31,33 @@ export const signup = async (req: AuthRequest, res: Response): Promise<void> => 
             return;
         }
 
-        // Generate login ID
+        if (managerId) {
+            const manager = await prisma.employee.findUnique({
+                where: { id: managerId },
+                select: { id: true },
+            });
+            if (!manager) {
+                res.status(400).json({ error: 'Selected manager not found' });
+                return;
+            }
+        }
+
         const joiningDate = dateOfJoining ? new Date(dateOfJoining) : new Date();
-        const loginId = await generateLoginId(firstName, lastName, joiningDate);
+        if (isNaN(joiningDate.getTime())) {
+            res.status(400).json({ error: 'Invalid date of joining' });
+            return;
+        }
 
         // Generate random password
         const generatedPassword = generateRandomPassword();
         const hashedPassword = await hashPassword(generatedPassword);
 
-        // Create user and employee in a transaction
+        const currentYear = new Date().getFullYear();
+
+        // Create user, employee, and default leave allocations in a transaction
         const result = await prisma.$transaction(async (tx) => {
+            const loginId = await generateLoginId(firstName, lastName, joiningDate, tx);
+
             const user = await tx.user.create({
                 data: {
                     loginId,
@@ -51,28 +71,42 @@ export const signup = async (req: AuthRequest, res: Response): Promise<void> => 
                 data: {
                     userId: user.id,
                     employeeCode: loginId,
-                    firstName,
-                    lastName,
-                    phone,
-                    department,
-                    jobPosition,
+                    firstName: firstName.trim(),
+                    lastName: lastName.trim(),
+                    phone: phone || null,
+                    department: department || null,
+                    jobPosition: jobPosition || null,
+                    company: company || process.env.COMPANY_NAME || 'Odoo India',
+                    location: location || null,
+                    managerId: managerId || null,
                     dateOfJoining: joiningDate,
                 },
             });
 
-            return { user, employee };
+            await tx.leaveAllocation.createMany({
+                data: [
+                    { employeeId: employee.id, leaveType: 'PAID', allocatedDays: 24, usedDays: 0, year: currentYear },
+                    { employeeId: employee.id, leaveType: 'SICK', allocatedDays: 7, usedDays: 0, year: currentYear },
+                    { employeeId: employee.id, leaveType: 'UNPAID', allocatedDays: 5, usedDays: 0, year: currentYear },
+                ],
+            });
+
+            return { user, employee, loginId };
         });
 
         res.status(201).json({
             message: 'Employee created successfully',
-            loginId,
+            loginId: result.loginId,
             generatedPassword,
             employee: {
                 id: result.employee.id,
+                employeeCode: result.employee.employeeCode,
                 firstName: result.employee.firstName,
                 lastName: result.employee.lastName,
                 email: result.user.email,
                 role: result.user.role,
+                department: result.employee.department,
+                jobPosition: result.employee.jobPosition,
             },
         });
     } catch (error) {
@@ -256,5 +290,60 @@ export const changePassword = async (req: AuthRequest, res: Response): Promise<v
     } catch (error) {
         console.error('Change password error:', error);
         res.status(500).json({ error: 'Password change failed' });
+    }
+};
+
+export const resetEmployeePassword = async (req: AuthRequest, res: Response): Promise<void> => {
+    try {
+        if (!req.user) {
+            res.status(401).json({ error: 'Unauthorized' });
+            return;
+        }
+
+        const { employeeId } = req.params;
+
+        const employee = await prisma.employee.findUnique({
+            where: { id: employeeId },
+            include: {
+                user: {
+                    select: {
+                        id: true,
+                        loginId: true,
+                        email: true,
+                    },
+                },
+            },
+        });
+
+        if (!employee || !employee.user) {
+            res.status(404).json({ error: 'Employee not found' });
+            return;
+        }
+
+        if (employee.userId === req.user.userId) {
+            res.status(400).json({ error: 'Use change-password to update your own password' });
+            return;
+        }
+
+        const generatedPassword = generateRandomPassword();
+        const hashedPassword = await hashPassword(generatedPassword);
+
+        await prisma.user.update({
+            where: { id: employee.userId },
+            data: {
+                password: hashedPassword,
+                isFirstLogin: true,
+                refreshToken: null,
+            },
+        });
+
+        res.json({
+            message: 'Temporary password regenerated successfully',
+            loginId: employee.user.loginId,
+            generatedPassword,
+        });
+    } catch (error) {
+        console.error('Reset password error:', error);
+        res.status(500).json({ error: 'Failed to reset password' });
     }
 };

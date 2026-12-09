@@ -7,48 +7,45 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Badge } from '@/components/ui/badge';
-import { useAuthStore } from '@/store/authStore';
 import api from '@/lib/api';
+import {
+    SkillsAndCertificationsCard,
+    type SkillItem,
+    type CertificationItem,
+} from '@/components/employees/SkillsAndCertificationsCard';
+import {
+    SalaryManagementCard,
+    type SalaryInfo,
+} from '@/components/employees/SalaryManagementCard';
+
+interface BankDetails {
+    bankName: string;
+    accountNumber: string;
+    ifscCode: string;
+}
 
 interface EmployeeData {
     id: string;
+    employeeCode: string;
     firstName: string;
     lastName: string;
-    email: string;
-    phone?: string;
-    residingAddress?: string;
-    personalEmail?: string;
-    salaryInfo?: SalaryInfo;
-    skills?: string[];
-    workExperience?: string[];
-    education?: string[];
-    [key: string]: unknown;
-}
-
-interface SalaryInfo {
-    monthlyWage: number;
-    yearlyWage: number;
-    basicSalary: number;
-    hra: number;
-    standardAllowance: number;
-    performanceBonus: number;
-    lta: number;
-    fixedAllowance: number;
-    pfEmployee: number;
-    pfEmployer: number;
-    professionalTax: number;
-}
-
-interface SalarySlipData {
-    meta: {
-        month: number;
-        year: number;
-        totalDays: number;
-        payableDays: number;
+    jobPosition?: string | null;
+    department?: string | null;
+    company?: string | null;
+    location?: string | null;
+    phone?: string | null;
+    residingAddress?: string | null;
+    personalEmail?: string | null;
+    user?: {
+        id: string;
+        loginId: string;
+        email: string;
+        role: string;
     };
-    contractualSalary: SalaryInfo;
-    payableSalary: SalaryInfo;
+    bankDetails?: BankDetails | null;
+    salaryInfo?: SalaryInfo | null;
+    skills?: SkillItem[];
+    certifications?: CertificationItem[];
 }
 
 export default function ProfilePage() {
@@ -78,30 +75,8 @@ export default function ProfilePage() {
         }
     };
 
-    const [salarySlip, setSalarySlip] = useState<SalarySlipData | null>(null);
-
-    useEffect(() => {
-        if (activeTab === 'salary' && employee?.id && employee?.salaryInfo) {
-            fetchSalarySlip();
-        }
-    }, [activeTab, employee]);
-
-    const fetchSalarySlip = async () => {
-        if (!employee?.id) return;
-        try {
-            const response = await api.get(`/salary/${employee.id}/slip`);
-            setSalarySlip(response.data);
-        } catch (error) {
-            const err = error as { response?: { status?: number } };
-            if (err.response?.status === 404) {
-                setSalarySlip(null);
-                return;
-            }
-            console.error('Failed to fetch salary slip:', error);
-        }
-    };
-
     const handleUpdate = async () => {
+        if (!employee?.id) return;
         try {
             await api.put(`/employees/${employee.id}`, formData);
             fetchProfile();
@@ -251,184 +226,52 @@ export default function ProfilePage() {
                                         <p className="text-sm mt-1 text-gray-900">{employee?.location || '-'}</p>
                                     </div>
                                 </div>
-                            </CardContent>
-                        </Card>
-                    )}
 
-                    {activeTab === 'skills' && (
-                        <Card>
-                            <CardHeader>
-                                <CardTitle>Skills & Certifications</CardTitle>
-                            </CardHeader>
-                            <CardContent>
-                                <div className="space-y-4">
-                                    <div>
-                                        <h4 className="font-medium mb-2">Skills</h4>
-                                        <div className="flex flex-wrap gap-2">
-                                            {employee?.skills?.length > 0 ? (
-                                                employee.skills.map((skill: any) => (
-                                                    <Badge key={skill.id} variant="secondary">
-                                                        {skill.skillName}
-                                                    </Badge>
-                                                ))
-                                            ) : (
-                                                <p className="text-sm text-gray-500">No skills added yet</p>
-                                            )}
-                                        </div>
+                                <div className="border-t pt-4 mt-4">
+                                    <div className="flex items-center justify-between mb-3">
+                                        <h4 className="font-medium text-gray-900">Bank Details</h4>
+                                        <span className="text-xs text-gray-500">Managed by Admin / HR</span>
                                     </div>
-
-                                    <div>
-                                        <h4 className="font-medium mb-2">Certifications</h4>
-                                        {employee?.certifications?.length > 0 ? (
-                                            <ul className="space-y-2">
-                                                {employee.certifications.map((cert: any) => (
-                                                    <li key={cert.id} className="text-sm">
-                                                        • {cert.certName}
-                                                    </li>
-                                                ))}
-                                            </ul>
-                                        ) : (
-                                            <p className="text-sm text-gray-500">No certifications added yet</p>
-                                        )}
-                                    </div>
-                                </div>
-                            </CardContent>
-                        </Card>
-                    )}
-
-                    {activeTab === 'salary' && !employee?.salaryInfo && (
-                        <Card>
-                            <CardHeader>
-                                <CardTitle>Salary Information</CardTitle>
-                            </CardHeader>
-                            <CardContent>
-                                <p className="text-sm text-gray-500">
-                                    Salary information has not been configured for this account yet.
-                                </p>
-                            </CardContent>
-                        </Card>
-                    )}
-
-                    {activeTab === 'salary' && employee?.salaryInfo && (
-                        <Card>
-                            <CardHeader>
-                                <CardTitle>Salary Information</CardTitle>
-                            </CardHeader>
-                            <CardContent>
-                                <div className="space-y-8">
-                                    {/* Payable Estimate */}
-                                    {salarySlip && (
-                                        <div className="bg-blue-50 p-4 rounded-lg border border-blue-100">
-                                            <h3 className="text-lg font-semibold text-blue-900 mb-2">Estimated Payout (This Month)</h3>
-                                            <div className="flex justify-between items-center mb-4">
-                                                <div>
-                                                    <p className="text-sm text-blue-700">Payable Days: {salarySlip.meta.payableDays} / {salarySlip.meta.totalDays}</p>
-                                                    <p className="text-xs text-blue-600">Based on attendance & approved leaves</p>
-                                                </div>
-                                                <div className="text-right">
-                                                    <p className="text-2xl font-bold text-blue-900">
-                                                        ₹{(
-                                                            salarySlip.payableSalary.basicSalary +
-                                                            salarySlip.payableSalary.hra +
-                                                            salarySlip.payableSalary.standardAllowance +
-                                                            salarySlip.payableSalary.performanceBonus +
-                                                            salarySlip.payableSalary.lta +
-                                                            salarySlip.payableSalary.fixedAllowance -
-                                                            salarySlip.payableSalary.pfEmployee -
-                                                            salarySlip.payableSalary.professionalTax
-                                                        ).toLocaleString()}
-                                                    </p>
-                                                    <p className="text-xs text-blue-600">Net Payable</p>
-                                                </div>
+                                    {employee?.bankDetails ? (
+                                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                                            <div>
+                                                <Label>Bank Name</Label>
+                                                <p className="text-sm mt-1 text-gray-900">{employee.bankDetails.bankName}</p>
                                             </div>
-                                            <div className="grid grid-cols-2 gap-4 text-sm text-blue-800">
-                                                <div className="flex justify-between">
-                                                    <span>Gross Earnings</span>
-                                                    <span className="font-medium">₹{(
-                                                        salarySlip.payableSalary.basicSalary +
-                                                        salarySlip.payableSalary.hra +
-                                                        salarySlip.payableSalary.standardAllowance +
-                                                        salarySlip.payableSalary.performanceBonus +
-                                                        salarySlip.payableSalary.lta +
-                                                        salarySlip.payableSalary.fixedAllowance
-                                                    ).toLocaleString()}</span>
-                                                </div>
-                                                <div className="flex justify-between">
-                                                    <span>Total Deductions</span>
-                                                    <span className="font-medium">₹{(
-                                                        salarySlip.payableSalary.pfEmployee +
-                                                        salarySlip.payableSalary.professionalTax
-                                                    ).toLocaleString()}</span>
-                                                </div>
+                                            <div>
+                                                <Label>Account Number</Label>
+                                                <p className="text-sm mt-1 text-gray-900">{employee.bankDetails.accountNumber}</p>
+                                            </div>
+                                            <div>
+                                                <Label>IFSC Code</Label>
+                                                <p className="text-sm mt-1 text-gray-900">{employee.bankDetails.ifscCode}</p>
                                             </div>
                                         </div>
+                                    ) : (
+                                        <p className="text-sm text-gray-500">No bank details configured yet</p>
                                     )}
-
-                                    {/* Contractual Structure */}
-                                    <div className="border-t pt-6">
-                                        <h3 className="text-lg font-semibold mb-4">Contractual Salary Structure</h3>
-                                        <div className="grid grid-cols-2 gap-4 mb-6">
-                                            <div>
-                                                <Label>Monthly Wage</Label>
-                                                <p className="text-2xl font-bold text-gray-900">
-                                                    ₹{employee.salaryInfo.monthlyWage.toLocaleString()}
-                                                </p>
-                                            </div>
-                                            <div>
-                                                <Label>Yearly Wage</Label>
-                                                <p className="text-2xl font-bold text-gray-900">
-                                                    ₹{employee.salaryInfo.yearlyWage.toLocaleString()}
-                                                </p>
-                                            </div>
-                                        </div>
-
-                                        <div>
-                                            <h4 className="font-medium mb-3">Salary Components</h4>
-                                            <div className="space-y-2">
-                                                <div className="flex justify-between text-sm">
-                                                    <span>Basic Salary (50%)</span>
-                                                    <span className="font-medium">₹{employee.salaryInfo.basicSalary.toLocaleString()}</span>
-                                                </div>
-                                                <div className="flex justify-between text-sm">
-                                                    <span>HRA (50% of Basic)</span>
-                                                    <span className="font-medium">₹{employee.salaryInfo.hra.toLocaleString()}</span>
-                                                </div>
-                                                <div className="flex justify-between text-sm">
-                                                    <span>Standard Allowance</span>
-                                                    <span className="font-medium">₹{employee.salaryInfo.standardAllowance.toLocaleString()}</span>
-                                                </div>
-                                                <div className="flex justify-between text-sm">
-                                                    <span>Performance Bonus (8.33%)</span>
-                                                    <span className="font-medium">₹{employee.salaryInfo.performanceBonus.toLocaleString()}</span>
-                                                </div>
-                                                <div className="flex justify-between text-sm">
-                                                    <span>LTA (8.33%)</span>
-                                                    <span className="font-medium">₹{employee.salaryInfo.lta.toLocaleString()}</span>
-                                                </div>
-                                                <div className="flex justify-between text-sm">
-                                                    <span>Fixed Allowance</span>
-                                                    <span className="font-medium">₹{employee.salaryInfo.fixedAllowance.toLocaleString()}</span>
-                                                </div>
-                                            </div>
-                                        </div>
-
-                                        <div className="mt-6">
-                                            <h4 className="font-medium mb-3">Deductions</h4>
-                                            <div className="space-y-2">
-                                                <div className="flex justify-between text-sm">
-                                                    <span>PF (Employee - 12%)</span>
-                                                    <span className="font-medium text-red-600">-₹{employee.salaryInfo.pfEmployee.toLocaleString()}</span>
-                                                </div>
-                                                <div className="flex justify-between text-sm">
-                                                    <span>Professional Tax</span>
-                                                    <span className="font-medium text-red-600">-₹{employee.salaryInfo.professionalTax.toLocaleString()}</span>
-                                                </div>
-                                            </div>
-                                        </div>
-                                    </div>
                                 </div>
                             </CardContent>
                         </Card>
+                    )}
+
+                    {activeTab === 'skills' && employee?.id && (
+                        <SkillsAndCertificationsCard
+                            employeeId={employee.id}
+                            skills={employee.skills || []}
+                            certifications={employee.certifications || []}
+                            canEdit={true}
+                            onUpdated={fetchProfile}
+                        />
+                    )}
+
+                    {activeTab === 'salary' && employee?.id && (
+                        <SalaryManagementCard
+                            employeeId={employee.id}
+                            salaryInfo={employee.salaryInfo}
+                            canEdit={false}
+                            onUpdated={fetchProfile}
+                        />
                     )}
                 </div>
             </div>

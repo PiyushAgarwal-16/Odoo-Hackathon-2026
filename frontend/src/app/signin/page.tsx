@@ -36,15 +36,19 @@ export default function SignInPage() {
             } else {
                 router.push('/dashboard');
             }
-        } catch (err: any) {
-            if (err.code === 'ERR_NETWORK') {
+        } catch (err: unknown) {
+            const axiosErr = err as {
+                code?: string;
+                response?: { status?: number; data?: { error?: string } };
+            };
+            if (axiosErr.code === 'ERR_NETWORK') {
                 console.error('Signin network error:', err);
                 setError('Cannot connect to server. Please check your internet connection.');
-            } else if (err.response?.status === 401) {
+            } else if (axiosErr.response?.status === 401) {
                 setError('Invalid credentials. Please check your login ID and password.');
             } else {
                 console.error('Signin error:', err);
-                setError(err.response?.data?.error || 'Sign in failed. Please try again.');
+                setError(axiosErr.response?.data?.error || 'Sign in failed. Please try again.');
             }
         } finally {
             setLoading(false);

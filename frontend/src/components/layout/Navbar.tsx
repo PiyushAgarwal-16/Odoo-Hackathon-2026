@@ -3,7 +3,6 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useAuthStore } from '@/store/authStore';
-import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import api from '@/lib/api';
 import { useState, useEffect } from 'react';
@@ -119,6 +118,13 @@ export function Navbar() {
                                         onClick={() => setShowDropdown(false)}
                                     >
                                         My Profile
+                                    </Link>
+                                    <Link
+                                        href="/change-password"
+                                        className="block px-5 py-3 text-foreground hover:bg-muted transition-colors"
+                                        onClick={() => setShowDropdown(false)}
+                                    >
+                                        Change Password
                                     </Link>
                                     <div className="border-t border-border"></div>
                                     <button

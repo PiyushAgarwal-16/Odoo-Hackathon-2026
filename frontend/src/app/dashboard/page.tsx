@@ -21,10 +21,15 @@ interface Employee {
     jobPosition?: string;
 }
 
+interface AttendanceItem {
+    employeeId: string;
+    status: string;
+}
+
 export default function DashboardPage() {
     const { user } = useAuthStore();
     const [employees, setEmployees] = useState<Employee[]>([]);
-    const [attendances, setAttendances] = useState<any[]>([]);
+    const [attendances, setAttendances] = useState<AttendanceItem[]>([]);
     const [loading, setLoading] = useState(true);
     const [isAddOpen, setIsAddOpen] = useState(false);
 

@@ -1,58 +1,71 @@
+import { Prisma } from '@prisma/client';
 import prisma from '../config/database';
 
 const COMPANY_CODE = process.env.COMPANY_CODE || 'OI';
 
 /**
- * Generate login ID in format: OIJODO20220001
+ * Generate login ID in format: OIJODO20260001
  * OI = Company Code (Odoo India)
  * JODO = First two letters of first name + first two letters of last name
- * 2022 = Year of joining
+ * 2026 = Year of joining
  * 0001 = Serial number for that year
  */
 export const generateLoginId = async (
     firstName: string,
     lastName: string,
-    dateOfJoining: Date
+    dateOfJoining: Date,
+    tx?: Prisma.TransactionClient
 ): Promise<string> => {
-    // Get first two letters of first name and last name (uppercase)
-    const firstInitials = firstName.substring(0, 2).toUpperCase();
-    const lastInitials = lastName.substring(0, 2).toUpperCase();
+    const db = tx || prisma;
+
+    // Get first two letters of first name and last name (uppercase, padded if < 2 chars)
+    const firstInitials = (firstName.replace(/[^a-zA-Z]/g, '') + 'XX').substring(0, 2).toUpperCase();
+    const lastInitials = (lastName.replace(/[^a-zA-Z]/g, '') + 'XX').substring(0, 2).toUpperCase();
     const nameCode = firstInitials + lastInitials;
 
     // Get year of joining
     const year = dateOfJoining.getFullYear();
+    const yearStr = year.toString();
 
-    // Find the latest serial number for this year
     const startOfYear = new Date(year, 0, 1);
-    const endOfYear = new Date(year, 11, 31, 23, 59, 59);
+    const endOfYear = new Date(year, 11, 31, 23, 59, 59, 999);
 
-    const employees = await prisma.employee.findMany({
+    const employees = await db.employee.findMany({
         where: {
-            dateOfJoining: {
-                gte: startOfYear,
-                lte: endOfYear,
-            },
+            OR: [
+                {
+                    dateOfJoining: {
+                        gte: startOfYear,
+                        lte: endOfYear,
+                    },
+                },
+                {
+                    employeeCode: {
+                        startsWith: COMPANY_CODE,
+                        contains: yearStr,
+                    },
+                },
+            ],
         },
-        orderBy: {
-            employeeCode: 'desc',
+        select: {
+            employeeCode: true,
         },
-        take: 1,
     });
 
-    let serialNumber = 1;
+    let maxSerial = 0;
 
-    if (employees.length > 0) {
-        // Extract serial number from last employee code
-        const lastCode = employees[0].employeeCode;
-        const lastSerial = parseInt(lastCode.slice(-4));
-        serialNumber = lastSerial + 1;
+    for (const emp of employees) {
+        const codeYear = emp.employeeCode.slice(-8, -4);
+        if (codeYear === yearStr) {
+            const serial = parseInt(emp.employeeCode.slice(-4), 10);
+            if (!isNaN(serial) && serial > maxSerial) {
+                maxSerial = serial;
+            }
+        }
     }
 
-    // Format serial number with leading zeros (4 digits)
+    const serialNumber = maxSerial + 1;
     const serialStr = serialNumber.toString().padStart(4, '0');
 
-    // Construct login ID: COMPANY_CODE + NAME_CODE + YEAR + SERIAL
-    const loginId = `${COMPANY_CODE}${nameCode}${year}${serialStr}`;
-
-    return loginId;
+    return `${COMPANY_CODE}${nameCode}${yearStr}${serialStr}`;
 };

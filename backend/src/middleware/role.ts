@@ -1,5 +1,6 @@
 import { Response, NextFunction } from 'express';
 import { AuthRequest } from './auth';
+import prisma from '../config/database';
 
 export const checkAdmin = (req: AuthRequest, res: Response, next: NextFunction): void => {
     if (!req.user) {
@@ -24,19 +25,33 @@ export const checkEmployee = (req: AuthRequest, res: Response, next: NextFunctio
     next();
 };
 
-export const checkAdminOrSelf = (req: AuthRequest, res: Response, next: NextFunction): void => {
-    if (!req.user) {
-        res.status(401).json({ error: 'Unauthorized' });
-        return;
+export const checkAdminOrSelf = async (req: AuthRequest, res: Response, next: NextFunction): Promise<void> => {
+    try {
+        if (!req.user) {
+            res.status(401).json({ error: 'Unauthorized' });
+            return;
+        }
+
+        if (req.user.role === 'ADMIN' || req.user.role === 'HR') {
+            next();
+            return;
+        }
+
+        const targetEmployeeId = req.params.id || req.params.employeeId;
+
+        const employee = await prisma.employee.findUnique({
+            where: { userId: req.user.userId },
+            select: { id: true },
+        });
+
+        if (employee && employee.id === targetEmployeeId) {
+            next();
+            return;
+        }
+
+        res.status(403).json({ error: 'Access denied' });
+    } catch (error) {
+        console.error('Authorization check error:', error);
+        res.status(500).json({ error: 'Authorization check failed' });
     }
-
-    const targetUserId = req.params.id || req.params.employeeId;
-
-    // Admin/HR can access any user, employees can only access themselves
-    if (req.user.role === 'ADMIN' || req.user.role === 'HR' || req.user.userId === targetUserId) {
-        next();
-        return;
-    }
-
-    res.status(403).json({ error: 'Access denied' });
 };

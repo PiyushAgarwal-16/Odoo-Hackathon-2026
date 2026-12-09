@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { format } from 'date-fns';
 import { ProtectedRoute } from '@/components/layout/ProtectedRoute';
 import { Navbar } from '@/components/layout/Navbar';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -8,14 +9,38 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
+import {
+    LeaveAllocationPanel,
+    type EmployeeOption,
+    type LeaveAllocationItem,
+} from '@/components/leave/LeaveAllocationPanel';
 import { useAuthStore } from '@/store/authStore';
 import api from '@/lib/api';
-import { format } from 'date-fns';
+
+interface LeaveRecord {
+    id: string;
+    employeeId: string;
+    leaveType: string;
+    startDate: string;
+    endDate: string;
+    status: 'PENDING' | 'APPROVED' | 'REJECTED';
+    remarks?: string | null;
+    employee?: {
+        id: string;
+        firstName: string;
+        lastName: string;
+    };
+}
 
 export default function LeavePage() {
     const { user } = useAuthStore();
-    const [leaves, setLeaves] = useState<any[]>([]);
-    const [allocations, setAllocations] = useState<any[]>([]);
+    const [leaves, setLeaves] = useState<LeaveRecord[]>([]);
+    const [allocations, setAllocations] = useState<LeaveAllocationItem[]>([]);
+    const [employees, setEmployees] = useState<EmployeeOption[]>([]);
+
+    const [statusFilter, setStatusFilter] = useState<string>('ALL');
+    const [employeeFilter, setEmployeeFilter] = useState<string>('');
+
     const [showForm, setShowForm] = useState(false);
     const [formData, setFormData] = useState({
         leaveType: 'PAID',
@@ -23,26 +48,60 @@ export default function LeavePage() {
         endDate: '',
         remarks: '',
     });
+    const [submitting, setSubmitting] = useState(false);
     const [loading, setLoading] = useState(false);
+    const [actionError, setActionError] = useState('');
+    const [actionSuccess, setActionSuccess] = useState('');
+    const [allocRefreshKey, setAllocRefreshKey] = useState(0);
 
     const isAdmin = user?.role === 'ADMIN' || user?.role === 'HR';
 
     useEffect(() => {
-        fetchLeaveData();
-    }, []);
+        if (!user) return;
+        if (isAdmin) {
+            fetchEmployees();
+        } else {
+            fetchMyAllocations();
+        }
+    }, [user, isAdmin]);
 
-    const fetchLeaveData = async () => {
-        setLoading(true);
+    useEffect(() => {
+        if (!user) return;
+        fetchLeaves();
+    }, [user, statusFilter, employeeFilter]);
+
+    const fetchEmployees = async () => {
         try {
-            const [leavesResp, allocResp] = await Promise.all([
-                api.get('/leaves'),
-                api.get('/leaves/allocations'),
-            ]);
+            const resp = await api.get('/employees');
+            setEmployees(resp.data.employees || []);
+        } catch (error) {
+            console.error('Failed to fetch employees:', error);
+        }
+    };
 
-            setLeaves(leavesResp.data.leaves || []);
+    const fetchMyAllocations = async () => {
+        try {
+            const allocResp = await api.get('/leaves/allocations');
             setAllocations(allocResp.data.allocations || []);
         } catch (error) {
-            console.error('Failed to fetch leave data:', error);
+            console.error('Failed to fetch leave allocations:', error);
+        }
+    };
+
+    const fetchLeaves = async () => {
+        setLoading(true);
+        try {
+            const params: Record<string, string> = {};
+            if (statusFilter !== 'ALL') {
+                params.status = statusFilter;
+            }
+            if (isAdmin && employeeFilter) {
+                params.employeeId = employeeFilter;
+            }
+            const leavesResp = await api.get('/leaves', { params });
+            setLeaves(leavesResp.data.leaves || []);
+        } catch (error) {
+            console.error('Failed to fetch leave requests:', error);
         } finally {
             setLoading(false);
         }
@@ -50,31 +109,53 @@ export default function LeavePage() {
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
+        setActionError('');
+        setActionSuccess('');
+
+        if (formData.startDate && formData.endDate && formData.endDate < formData.startDate) {
+            setActionError('End date must be on or after start date');
+            return;
+        }
+
+        setSubmitting(true);
         try {
             await api.post('/leaves', formData);
             setShowForm(false);
             setFormData({ leaveType: 'PAID', startDate: '', endDate: '', remarks: '' });
-            fetchLeaveData();
-        } catch (error: any) {
-            alert(error.response?.data?.error || 'Failed to request leave');
+            setActionSuccess('Leave request submitted successfully.');
+            await Promise.all([fetchLeaves(), fetchMyAllocations()]);
+        } catch (error: unknown) {
+            const err = error as { response?: { data?: { error?: string } } };
+            setActionError(err.response?.data?.error || 'Failed to submit leave request');
+        } finally {
+            setSubmitting(false);
         }
     };
 
     const handleApprove = async (id: string) => {
+        setActionError('');
+        setActionSuccess('');
         try {
             await api.put(`/leaves/${id}/approve`);
-            fetchLeaveData();
-        } catch (error: any) {
-            alert(error.response?.data?.error || 'Failed to approve leave');
+            setActionSuccess('Leave request approved.');
+            setAllocRefreshKey((k) => k + 1);
+            await fetchLeaves();
+        } catch (error: unknown) {
+            const err = error as { response?: { data?: { error?: string } } };
+            setActionError(err.response?.data?.error || 'Failed to approve leave');
         }
     };
 
     const handleReject = async (id: string) => {
+        setActionError('');
+        setActionSuccess('');
         try {
             await api.put(`/leaves/${id}/reject`);
-            fetchLeaveData();
-        } catch (error: any) {
-            alert(error.response?.data?.error || 'Failed to reject leave');
+            setActionSuccess('Leave request rejected.');
+            await fetchLeaves();
+        } catch (error: unknown) {
+            const err = error as { response?: { data?: { error?: string } } };
+            setActionError(err.response?.data?.error || 'Failed to reject leave');
         }
     };
 
@@ -87,39 +168,69 @@ export default function LeavePage() {
                     <div className="flex justify-between items-center mb-8">
                         <h1 className="text-3xl font-bold text-gray-900">Leave Management</h1>
                         {!isAdmin && (
-                            <Button onClick={() => setShowForm(!showForm)}>
+                            <Button
+                                size="sm"
+                                onClick={() => {
+                                    setShowForm(!showForm);
+                                    setActionError('');
+                                }}
+                            >
                                 {showForm ? 'Cancel' : 'Request Leave'}
                             </Button>
                         )}
                     </div>
 
-                    {/* Leave Balances */}
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-8">
-                        {allocations.map((allocation) => {
-                            const remaining = allocation.allocatedDays - allocation.usedDays;
-                            return (
-                                <Card key={allocation.id}>
-                                    <CardHeader>
-                                        <CardTitle>{allocation.leaveType.replace('_', ' ')}</CardTitle>
-                                        <CardDescription>
-                                            {remaining} of {allocation.allocatedDays} days available
-                                        </CardDescription>
-                                    </CardHeader>
-                                    <CardContent>
-                                        <div className="w-full bg-gray-200 rounded-full h-2">
-                                            <div
-                                                className="bg-blue-600 h-2 rounded-full"
-                                                style={{ width: `${(remaining / allocation.allocatedDays) * 100}%` }}
-                                            ></div>
-                                        </div>
-                                    </CardContent>
-                                </Card>
-                            );
-                        })}
-                    </div>
+                    {actionError && (
+                        <div className="mb-6 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+                            {actionError}
+                        </div>
+                    )}
+
+                    {actionSuccess && (
+                        <div className="mb-6 rounded-xl border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-800">
+                            {actionSuccess}
+                        </div>
+                    )}
+
+                    {/* Leave Balances (Employee self view vs Admin Allocation Manager) */}
+                    {isAdmin ? (
+                        <LeaveAllocationPanel
+                            employees={employees}
+                            defaultEmployeeId={user?.employeeId}
+                            refreshKey={allocRefreshKey}
+                        />
+                    ) : (
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-8">
+                            {allocations.map((allocation) => {
+                                const remaining = Math.max(0, allocation.allocatedDays - allocation.usedDays);
+                                const pct =
+                                    allocation.allocatedDays > 0
+                                        ? Math.min(100, Math.max(0, (remaining / allocation.allocatedDays) * 100))
+                                        : 0;
+                                return (
+                                    <Card key={allocation.id}>
+                                        <CardHeader>
+                                            <CardTitle>{allocation.leaveType.replace('_', ' ')}</CardTitle>
+                                            <CardDescription>
+                                                {remaining} of {allocation.allocatedDays} days available
+                                            </CardDescription>
+                                        </CardHeader>
+                                        <CardContent>
+                                            <div className="w-full bg-gray-200 rounded-full h-2">
+                                                <div
+                                                    className="bg-blue-600 h-2 rounded-full"
+                                                    style={{ width: `${pct}%` }}
+                                                ></div>
+                                            </div>
+                                        </CardContent>
+                                    </Card>
+                                );
+                            })}
+                        </div>
+                    )}
 
                     {/* Leave Request Form */}
-                    {showForm && (
+                    {!isAdmin && showForm && (
                         <Card className="mb-8">
                             <CardHeader>
                                 <CardTitle>Request Leave</CardTitle>
@@ -133,7 +244,7 @@ export default function LeavePage() {
                                             id="leaveType"
                                             value={formData.leaveType}
                                             onChange={(e) => setFormData({ ...formData, leaveType: e.target.value })}
-                                            className="w-full mt-1 px-3 py-2 border border-gray-300 rounded-md"
+                                            className="flex h-12 w-full mt-1 rounded-lg border border-input bg-white px-4 py-2 text-base focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                                         >
                                             <option value="PAID">Paid Leave</option>
                                             <option value="SICK">Sick Leave</option>
@@ -141,7 +252,7 @@ export default function LeavePage() {
                                         </select>
                                     </div>
 
-                                    <div className="grid grid-cols-2 gap-4">
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                                         <div>
                                             <Label htmlFor="startDate">Start Date</Label>
                                             <Input
@@ -172,12 +283,14 @@ export default function LeavePage() {
                                             id="remarks"
                                             value={formData.remarks}
                                             onChange={(e) => setFormData({ ...formData, remarks: e.target.value })}
-                                            className="w-full mt-1 px-3 py-2 border border-gray-300 rounded-md"
+                                            className="w-full mt-1 px-4 py-3 border border-input rounded-lg text-base focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                                             rows={3}
                                         />
                                     </div>
 
-                                    <Button type="submit">Submit Request</Button>
+                                    <Button type="submit" size="sm" disabled={submitting}>
+                                        {submitting ? 'Submitting...' : 'Submit Request'}
+                                    </Button>
                                 </form>
                             </CardContent>
                         </Card>
@@ -186,10 +299,44 @@ export default function LeavePage() {
                     {/* Leave Requests List */}
                     <Card>
                         <CardHeader>
-                            <CardTitle>Leave Requests</CardTitle>
-                            <CardDescription>
-                                {isAdmin ? 'All employee leave requests' : 'Your leave requests'}
-                            </CardDescription>
+                            <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+                                <div>
+                                    <CardTitle>Leave Requests</CardTitle>
+                                    <CardDescription>
+                                        {isAdmin ? 'All employee leave requests' : 'Your leave requests'}
+                                    </CardDescription>
+                                </div>
+
+                                <div className="flex flex-wrap items-center gap-2">
+                                    <select
+                                        aria-label="Filter by Status"
+                                        value={statusFilter}
+                                        onChange={(e) => setStatusFilter(e.target.value)}
+                                        className="h-10 rounded-lg border border-input bg-white px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                    >
+                                        <option value="ALL">All Statuses</option>
+                                        <option value="PENDING">Pending</option>
+                                        <option value="APPROVED">Approved</option>
+                                        <option value="REJECTED">Rejected</option>
+                                    </select>
+
+                                    {isAdmin && (
+                                        <select
+                                            aria-label="Filter by Employee"
+                                            value={employeeFilter}
+                                            onChange={(e) => setEmployeeFilter(e.target.value)}
+                                            className="h-10 rounded-lg border border-input bg-white px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                        >
+                                            <option value="">All Employees</option>
+                                            {employees.map((emp) => (
+                                                <option key={emp.id} value={emp.id}>
+                                                    {emp.firstName} {emp.lastName}
+                                                </option>
+                                            ))}
+                                        </select>
+                                    )}
+                                </div>
+                            </div>
                         </CardHeader>
                         <CardContent>
                             {loading ? (
@@ -202,7 +349,7 @@ export default function LeavePage() {
                                 <div className="space-y-4">
                                     {leaves.map((leave) => (
                                         <div key={leave.id} className="border rounded-lg p-4">
-                                            <div className="flex justify-between items-start">
+                                            <div className="flex flex-col sm:flex-row sm:justify-between sm:items-start gap-3">
                                                 <div>
                                                     {isAdmin && (
                                                         <p className="font-medium text-sm mb-1">

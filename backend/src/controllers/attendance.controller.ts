@@ -22,15 +22,23 @@ export const checkIn = async (req: AuthRequest, res: Response): Promise<void> =>
         // Check if already checked in today
         const today = new Date();
         today.setHours(0, 0, 0, 0);
+        const tomorrow = new Date(today);
+        tomorrow.setDate(tomorrow.getDate() + 1);
 
         const existingAttendance = await prisma.attendance.findFirst({
             where: {
                 employeeId: employee.id,
                 date: {
                     gte: today,
+                    lt: tomorrow,
                 },
             },
         });
+
+        if (existingAttendance && existingAttendance.status === 'LEAVE') {
+            res.status(400).json({ error: 'Cannot check in on an approved leave day' });
+            return;
+        }
 
         if (existingAttendance && existingAttendance.checkIn) {
             res.status(400).json({ error: 'Already checked in today' });
@@ -87,12 +95,15 @@ export const checkOut = async (req: AuthRequest, res: Response): Promise<void> =
         // Find today's attendance
         const today = new Date();
         today.setHours(0, 0, 0, 0);
+        const tomorrow = new Date(today);
+        tomorrow.setDate(tomorrow.getDate() + 1);
 
         const attendance = await prisma.attendance.findFirst({
             where: {
                 employeeId: employee.id,
                 date: {
                     gte: today,
+                    lt: tomorrow,
                 },
             },
         });
@@ -177,16 +188,26 @@ export const getAttendances = async (req: AuthRequest, res: Response): Promise<v
         }
 
         // Date filters
+        const parseDateBoundary = (value: string, isEnd: boolean): Date => {
+            if (/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+                const [y, m, d] = value.split('-').map(Number);
+                return isEnd
+                    ? new Date(y, m - 1, d, 23, 59, 59, 999)
+                    : new Date(y, m - 1, d, 0, 0, 0, 0);
+            }
+            return new Date(value);
+        };
+
         if (startDate && endDate) {
             whereClause.date = {
-                gte: new Date(startDate as string),
-                lte: new Date(endDate as string),
+                gte: parseDateBoundary(startDate as string, false),
+                lte: parseDateBoundary(endDate as string, true),
             };
         } else if (month && year) {
-            const monthNum = parseInt(month as string);
-            const yearNum = parseInt(year as string);
+            const monthNum = parseInt(month as string, 10);
+            const yearNum = parseInt(year as string, 10);
             const firstDay = new Date(yearNum, monthNum - 1, 1);
-            const lastDay = new Date(yearNum, monthNum, 0, 23, 59, 59);
+            const lastDay = new Date(yearNum, monthNum, 0, 23, 59, 59, 999);
 
             whereClause.date = {
                 gte: firstDay,
@@ -237,12 +258,15 @@ export const getTodayAttendance = async (req: AuthRequest, res: Response): Promi
 
         const today = new Date();
         today.setHours(0, 0, 0, 0);
+        const tomorrow = new Date(today);
+        tomorrow.setDate(tomorrow.getDate() + 1);
 
         const attendance = await prisma.attendance.findFirst({
             where: {
                 employeeId: employee.id,
                 date: {
                     gte: today,
+                    lt: tomorrow,
                 },
             },
         });
@@ -261,24 +285,33 @@ export const getAttendanceStats = async (req: AuthRequest, res: Response): Promi
             return;
         }
 
-        // Get employee
-        const employee = await prisma.employee.findUnique({
-            where: { userId: req.user.userId },
-        });
+        const { employeeId, month, year } = req.query;
 
-        if (!employee) {
-            res.status(404).json({ error: 'Employee not found' });
-            return;
+        let targetEmployeeId: string;
+        if ((req.user.role === 'ADMIN' || req.user.role === 'HR') && employeeId) {
+            targetEmployeeId = employeeId as string;
+        } else {
+            const employee = await prisma.employee.findUnique({
+                where: { userId: req.user.userId },
+            });
+
+            if (!employee) {
+                res.status(404).json({ error: 'Employee not found' });
+                return;
+            }
+            targetEmployeeId = employee.id;
         }
 
-        // Get current month stats
+        // Get month stats (defaulting to current month)
         const now = new Date();
-        const firstDayOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
-        const lastDayOfMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59);
+        const targetYear = year ? parseInt(year as string, 10) : now.getFullYear();
+        const targetMonth = month ? parseInt(month as string, 10) : now.getMonth() + 1;
+        const firstDayOfMonth = new Date(targetYear, targetMonth - 1, 1);
+        const lastDayOfMonth = new Date(targetYear, targetMonth, 0, 23, 59, 59, 999);
 
         const attendances = await prisma.attendance.findMany({
             where: {
-                employeeId: employee.id,
+                employeeId: targetEmployeeId,
                 date: {
                     gte: firstDayOfMonth,
                     lte: lastDayOfMonth,
@@ -309,5 +342,69 @@ export const getAttendanceStats = async (req: AuthRequest, res: Response): Promi
     } catch (error) {
         console.error('Get attendance stats error:', error);
         res.status(500).json({ error: 'Failed to fetch attendance stats' });
+    }
+};
+
+export const markAttendance = async (req: AuthRequest, res: Response): Promise<void> => {
+    try {
+        if (!req.user) {
+            res.status(401).json({ error: 'Unauthorized' });
+            return;
+        }
+
+        const { employeeId, date, status } = req.body;
+
+        const employee = await prisma.employee.findUnique({
+            where: { id: employeeId },
+        });
+
+        if (!employee) {
+            res.status(404).json({ error: 'Employee not found' });
+            return;
+        }
+
+        let targetDate: Date;
+        if (typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date)) {
+            const [year, month, day] = date.split('-').map(Number);
+            targetDate = new Date(year, month - 1, day, 0, 0, 0, 0);
+        } else {
+            targetDate = date ? new Date(date) : new Date();
+            targetDate.setHours(0, 0, 0, 0);
+        }
+
+        const attendance = await prisma.attendance.upsert({
+            where: {
+                employeeId_date: {
+                    employeeId,
+                    date: targetDate,
+                },
+            },
+            create: {
+                employeeId,
+                date: targetDate,
+                status,
+            },
+            update: {
+                status,
+            },
+            include: {
+                employee: {
+                    select: {
+                        id: true,
+                        firstName: true,
+                        lastName: true,
+                        profilePicture: true,
+                    },
+                },
+            },
+        });
+
+        res.json({
+            message: `Attendance marked as ${status}`,
+            attendance,
+        });
+    } catch (error) {
+        console.error('Mark attendance error:', error);
+        res.status(500).json({ error: 'Failed to mark attendance' });
     }
 };

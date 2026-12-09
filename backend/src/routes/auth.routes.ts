@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { body } from 'express-validator';
+import { body, param } from 'express-validator';
 import * as authController from '../controllers/auth.controller';
 import { authenticate } from '../middleware/auth';
 import { checkAdmin } from '../middleware/role';
@@ -57,6 +57,18 @@ router.post(
     ],
     validate,
     authController.changePassword
+);
+
+// Reset employee password (Admin/HR - regenerate temporary password)
+router.post(
+    '/reset-password/:employeeId',
+    authenticate,
+    checkAdmin,
+    [
+        param('employeeId').notEmpty().withMessage('Employee ID is required'),
+    ],
+    validate,
+    authController.resetEmployeePassword
 );
 
 export default router;

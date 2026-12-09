@@ -134,26 +134,103 @@ export const updateEmployee = async (req: AuthRequest, res: Response): Promise<v
         }
 
         // Define allowed fields for employees
-        const employeeAllowedFields = ['phone', 'residingAddress', 'personalEmail', 'profilePicture'];
+        const employeeAllowedFields = ['phone', 'residingAddress', 'personalEmail', 'profilePicture'] as const;
+        const adminAllowedFields = [
+            'firstName',
+            'lastName',
+            'phone',
+            'profilePicture',
+            'dateOfJoining',
+            'department',
+            'jobPosition',
+            'managerId',
+            'company',
+            'location',
+            'dateOfBirth',
+            'residingAddress',
+            'personalEmail',
+            'gender',
+            'nationality',
+            'maritalStatus',
+            'panNo',
+            'uanNo',
+            'workingDaysPerWeek',
+            'breakTimeHours',
+        ] as const;
 
-        let fieldsToUpdate: any = {};
+        const nullableFields = new Set([
+            'phone',
+            'profilePicture',
+            'department',
+            'jobPosition',
+            'managerId',
+            'company',
+            'location',
+            'dateOfBirth',
+            'residingAddress',
+            'personalEmail',
+            'gender',
+            'nationality',
+            'maritalStatus',
+            'panNo',
+            'uanNo',
+        ]);
+
+        let fieldsToUpdate: Record<string, any> = {};
 
         if (req.user.role === 'EMPLOYEE') {
-            // Only allow specific fields for employees
             for (const field of employeeAllowedFields) {
                 if (updateData[field] !== undefined) {
-                    fieldsToUpdate[field] = updateData[field];
+                    fieldsToUpdate[field] = updateData[field] === '' ? null : updateData[field];
                 }
             }
         } else {
-            // Admin can update all fields
-            fieldsToUpdate = { ...updateData };
-            // Remove fields that shouldn't be updated directly
-            delete fieldsToUpdate.id;
-            delete fieldsToUpdate.userId;
-            delete fieldsToUpdate.employeeCode;
-            delete fieldsToUpdate.createdAt;
-            delete fieldsToUpdate.updatedAt;
+            for (const field of adminAllowedFields) {
+                if (updateData[field] !== undefined) {
+                    const value = updateData[field];
+                    if (nullableFields.has(field) && value === '') {
+                        fieldsToUpdate[field] = null;
+                    } else if ((field === 'dateOfBirth' || field === 'dateOfJoining') && value) {
+                        const parsedDate = new Date(value);
+                        if (isNaN(parsedDate.getTime())) {
+                            res.status(400).json({ error: `Invalid date format for ${field}` });
+                            return;
+                        }
+                        fieldsToUpdate[field] = parsedDate;
+                    } else if (field === 'workingDaysPerWeek') {
+                        const num = Number(value);
+                        if (!Number.isInteger(num) || num < 1 || num > 7) {
+                            res.status(400).json({ error: 'workingDaysPerWeek must be an integer between 1 and 7' });
+                            return;
+                        }
+                        fieldsToUpdate[field] = num;
+                    } else if (field === 'breakTimeHours') {
+                        const num = Number(value);
+                        if (isNaN(num) || num < 0 || num > 8) {
+                            res.status(400).json({ error: 'breakTimeHours must be between 0 and 8' });
+                            return;
+                        }
+                        fieldsToUpdate[field] = num;
+                    } else {
+                        fieldsToUpdate[field] = value;
+                    }
+                }
+            }
+
+            if (fieldsToUpdate.managerId) {
+                if (fieldsToUpdate.managerId === id) {
+                    res.status(400).json({ error: 'An employee cannot be their own manager' });
+                    return;
+                }
+                const manager = await prisma.employee.findUnique({
+                    where: { id: fieldsToUpdate.managerId },
+                    select: { id: true },
+                });
+                if (!manager) {
+                    res.status(400).json({ error: 'Selected manager not found' });
+                    return;
+                }
+            }
         }
 
         const updatedEmployee = await prisma.employee.update({
@@ -202,6 +279,16 @@ export const addSkill = async (req: AuthRequest, res: Response): Promise<void> =
         const { id } = req.params;
         const { skillName } = req.body;
 
+        const employee = await prisma.employee.findUnique({
+            where: { id },
+            select: { id: true },
+        });
+
+        if (!employee) {
+            res.status(404).json({ error: 'Employee not found' });
+            return;
+        }
+
         const skill = await prisma.skill.create({
             data: {
                 employeeId: id,
@@ -221,7 +308,16 @@ export const addSkill = async (req: AuthRequest, res: Response): Promise<void> =
 
 export const removeSkill = async (req: AuthRequest, res: Response): Promise<void> => {
     try {
-        const { skillId } = req.params;
+        const { id, skillId } = req.params;
+
+        const skill = await prisma.skill.findUnique({
+            where: { id: skillId },
+        });
+
+        if (!skill || skill.employeeId !== id) {
+            res.status(404).json({ error: 'Skill not found' });
+            return;
+        }
 
         await prisma.skill.delete({
             where: { id: skillId },
@@ -254,6 +350,16 @@ export const addCertification = async (req: AuthRequest, res: Response): Promise
     try {
         const { id } = req.params;
         const { certName, issueDate, expiryDate } = req.body;
+
+        const employee = await prisma.employee.findUnique({
+            where: { id },
+            select: { id: true },
+        });
+
+        if (!employee) {
+            res.status(404).json({ error: 'Employee not found' });
+            return;
+        }
 
         const certification = await prisma.certification.create({
             data: {

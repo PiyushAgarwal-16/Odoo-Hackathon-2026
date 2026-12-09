@@ -1,5 +1,7 @@
 'use client';
 
+import Link from 'next/link';
+
 export default function DiagnosticsPage() {
     const apiUrl = process.env.NEXT_PUBLIC_API_URL;
 
@@ -62,12 +64,12 @@ export default function DiagnosticsPage() {
                 <div className="bg-card p-4 rounded-lg border">
                     <h3 className="font-semibold mb-2">Quick Links:</h3>
                     <div className="space-y-2 text-sm">
-                        <a href="/" className="block text-primary hover:underline">
+                        <Link href="/" className="block text-primary hover:underline">
                             ← Back to Home
-                        </a>
-                        <a href="/signin" className="block text-primary hover:underline">
+                        </Link>
+                        <Link href="/signin" className="block text-primary hover:underline">
                             → Go to Sign In
-                        </a>
+                        </Link>
                     </div>
                 </div>
             </div>

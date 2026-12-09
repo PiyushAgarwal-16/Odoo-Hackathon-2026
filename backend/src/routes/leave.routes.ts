@@ -45,6 +45,7 @@ router.get(
     authenticate,
     [
         query('employeeId').optional().isString(),
+        query('year').optional().isInt({ min: 2000, max: 2100 }),
     ],
     validate,
     leaveController.getLeaveAllocations
@@ -63,6 +64,21 @@ router.post(
     ],
     validate,
     leaveController.createLeaveAllocation
+);
+
+// Create or update leave allocation (Admin/HR)
+router.put(
+    '/allocations',
+    authenticate,
+    checkAdmin,
+    [
+        body('employeeId').notEmpty().withMessage('Employee ID is required'),
+        body('leaveType').isIn(['PAID', 'SICK', 'UNPAID']).withMessage('Invalid leave type'),
+        body('allocatedDays').isFloat({ min: 0 }).withMessage('Allocated days must be a positive number'),
+        body('year').optional().isInt().withMessage('Year must be a valid integer'),
+    ],
+    validate,
+    leaveController.upsertLeaveAllocation
 );
 
 export default router;

@@ -130,23 +130,27 @@ export const getSalarySlip = async (req: AuthRequest, res: Response): Promise<vo
         const { employeeId } = req.params;
         const { month, year } = req.query;
 
+        const employee = await prisma.employee.findUnique({
+            where: { id: employeeId },
+        });
+
+        if (!employee) {
+            res.status(404).json({ error: 'Employee not found' });
+            return;
+        }
+
         // Check permissions (Admin, HR, or Self)
-        if (req.user.role !== 'ADMIN' && req.user.role !== 'HR') {
-            const employee = await prisma.employee.findUnique({
-                where: { userId: req.user.userId },
-            });
-            if (!employee || employee.id !== employeeId) {
-                res.status(403).json({ error: 'Access denied' });
-                return;
-            }
+        if (req.user.role !== 'ADMIN' && req.user.role !== 'HR' && employee.userId !== req.user.userId) {
+            res.status(403).json({ error: 'Access denied' });
+            return;
         }
 
         const now = new Date();
-        const targetYear = year ? parseInt(year as string) : now.getFullYear();
-        const targetMonth = month ? parseInt(month as string) : now.getMonth(); // 0-indexed
+        const targetYear = year ? parseInt(year as string, 10) : now.getFullYear();
+        const targetMonth = month ? parseInt(month as string, 10) : now.getMonth() + 1; // 1-indexed (1..12)
 
-        const firstDay = new Date(targetYear, targetMonth, 1);
-        const lastDay = new Date(targetYear, targetMonth + 1, 0, 23, 59, 59);
+        const firstDay = new Date(targetYear, targetMonth - 1, 1);
+        const lastDay = new Date(targetYear, targetMonth, 0, 23, 59, 59, 999);
         const totalDaysInMonth = lastDay.getDate();
 
         // Get salary info (contractual)
@@ -170,31 +174,39 @@ export const getSalarySlip = async (req: AuthRequest, res: Response): Promise<vo
             },
         });
 
-        // Get approved leaves to check for Paid/Unpaid status
-        // We need leaves that overlap with this month
+        // Get approved leaves that overlap with this month
         const leaves = await prisma.leave.findMany({
             where: {
                 employeeId,
                 status: 'APPROVED',
-                OR: [
-                    {
-                        startDate: { lte: lastDay },
-                        endDate: { gte: firstDay },
-                    }
-                ]
+                startDate: { lte: lastDay },
+                endDate: { gte: firstDay },
             },
         });
 
+        const today = new Date();
+        today.setHours(0, 0, 0, 0);
+
+        const joiningDate = new Date(employee.dateOfJoining);
+        joiningDate.setHours(0, 0, 0, 0);
+
+        const isCurrentMonth = targetYear === today.getFullYear() && targetMonth - 1 === today.getMonth();
+
         let payableDays = 0;
-        const attendanceMap = new Map();
-        attendances.forEach(a => {
-            const day = new Date(a.date).getDate();
-            attendanceMap.set(day, a);
+        const attendanceMap = new Map<string, typeof attendances[number]>();
+        attendances.forEach((a) => {
+            const d = new Date(a.date);
+            attendanceMap.set(`${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`, a);
         });
 
         for (let day = 1; day <= totalDaysInMonth; day++) {
-            const currentDate = new Date(targetYear, targetMonth, day);
-            const attendance = attendanceMap.get(day);
+            const currentDate = new Date(targetYear, targetMonth - 1, day);
+            if (currentDate < joiningDate) {
+                continue;
+            }
+
+            const key = `${currentDate.getFullYear()}-${currentDate.getMonth()}-${currentDate.getDate()}`;
+            const attendance = attendanceMap.get(key);
             const dayOfWeek = currentDate.getDay(); // 0 = Sun, 6 = Sat
 
             if (attendance) {
@@ -203,34 +215,32 @@ export const getSalarySlip = async (req: AuthRequest, res: Response): Promise<vo
                 } else if (attendance.status === 'HALF_DAY') {
                     payableDays += 0.5;
                 } else if (attendance.status === 'LEAVE') {
-                    // Check if it's a paid leave
-                    const isPaidLeave = leaves.some(leave => {
+                    const isPaidLeave = leaves.some((leave) => {
                         const start = new Date(leave.startDate);
                         const end = new Date(leave.endDate);
-                        // Normalize dates to ignore time
                         start.setHours(0, 0, 0, 0);
                         end.setHours(23, 59, 59, 999);
-                        const current = new Date(currentDate);
-                        current.setHours(0, 0, 0, 0);
 
-                        return current >= start && current <= end && (leave.leaveType === 'PAID' || leave.leaveType === 'SICK');
+                        return (
+                            currentDate >= start &&
+                            currentDate <= end &&
+                            (leave.leaveType === 'PAID' || leave.leaveType === 'SICK')
+                        );
                     });
 
                     if (isPaidLeave) {
                         payableDays += 1;
                     }
-                    // Unpaid leave adds 0
                 }
-                // Absent adds 0
+            } else if (currentDate > today) {
+                // Project remaining days in the current month as payable unless marked absent/unpaid leave
+                if (isCurrentMonth) {
+                    payableDays += 1;
+                }
             } else {
-                // No record
-                // Check if weekend (Sat/Sun) => Paid
-                // Assuming 5 day work week (Sat=6, Sun=0)
+                // Past/today without attendance record: weekends are paid (5-day week), weekdays are unpaid absences
                 if (dayOfWeek === 0 || dayOfWeek === 6) {
                     payableDays += 1;
-                } else {
-                    // Weekday with no record => Absent (Unpaid)
-                    // Or check if it's a Holiday? (Out of scope for now)
                 }
             }
         }
@@ -243,15 +253,14 @@ export const getSalarySlip = async (req: AuthRequest, res: Response): Promise<vo
 
         res.json({
             meta: {
-                month: targetMonth + 1, // display 1-indexed
+                month: targetMonth,
                 year: targetYear,
                 totalDays: totalDaysInMonth,
                 payableDays,
             },
             contractualSalary: salaryInfo,
-            payableSalary: calculatedComponents
+            payableSalary: calculatedComponents,
         });
-
     } catch (error) {
         console.error('Get salary slip error:', error);
         res.status(500).json({ error: 'Failed to generate salary slip' });
